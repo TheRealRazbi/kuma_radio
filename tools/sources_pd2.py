@@ -2,7 +2,7 @@
 
 The Payday 2 wiki has no audio for the heisters' pager answers, so rip_payday2.py cuts them
 out of a YouTube compilation into sounds/payday2/ and tools/payday2.json says what each one
-says. This only reads that list; like Custom, every clip carries its own url, which is also
+says. His snorts before a heist come from the game's own files the same way, filed as Snort. This only reads that list; like Custom, every clip carries its own url, which is also
 the link pasted in chat.
 """
 
@@ -24,6 +24,6 @@ def build(cache):
             print('  ! not ripped yet: %s' % it['file'], flush=True)
             continue
         rows.append({'file': it['file'], 'group': 'Jimmy', 'skin': 'Sharlto Copley',
-                     'cat': 'Pager', 'sub': '', 'text': it['said'],
+                     'cat': it.get('cat', 'Pager'), 'sub': '', 'text': it['said'],
                      'url': PAGES + it['file'], 'page': PAGES + it['file']})
     return rows

@@ -169,7 +169,7 @@ champion or a character and browse everything they say.
 | For Honor | 37 | 36 | character, faction, category |
 | Apex Legends | 5,472 | 5,472 | legend, class, category |
 | Mordhau | 842 | 835 | voice, actor, voice command |
-| Payday 2 | 33 | 33 | heister, actor, category |
+| Payday 2 | 45 | 45 | heister, actor, category |
 | Custom | 5 | 5 | game, character, category |
 
 **Custom is a hand-picked list** for games not worth indexing whole — the Hearthstone pack
@@ -244,8 +244,10 @@ YouTube compilation of them (11Jake's *Payday 2 Jimmy Pager Voice lines*) into
 holy shit out of me." The lines run into each other with no more pause between them than inside
 them, so where each starts and ends was picked by hand from a speech-recognition transcript and
 is kept in `tools/payday2.json` with the words; the pager's beep and the dispatcher between
-them are left out, and so are the six lines the video plays twice. `tools/rip_payday2.py`
-redoes the cutting from that list, and `python tools/build_index.py pd2` the index.
+them are left out, and so are the six lines the video plays twice. Next to those are his 12
+snorts before a heist ("Boys and girls, time to fuck shit up."), filed as *Snort*: those are the
+game's own files, exported from its sound banks and used whole. `tools/rip_payday2.py` redoes
+the cutting from that list, and `python tools/build_index.py pd2` the index.
 
 **Saved is your own list.** The ☆ next to any clip, in any game, keeps it in the *Saved* tab,
 where it can be searched, filtered by game and character, played and copied like any other.
