@@ -68,6 +68,7 @@ storage. Closing and reopening OBS works too.
 |---|---|---|
 | `!sfx <link>` | whitelist | play it |
 | `!sfx <link> 1:05` | whitelist | play it from 1:05 in |
+| `!sfx <link> +6db` / `-10db` | whitelist | play just this one louder or quieter |
 | `!sfx vol 40` | whitelist, mods, broadcaster | set volume 0–100 |
 | `!sfx vol` | whitelist, mods, broadcaster | show current volume |
 | `!sfx stop` / `!sfx skip` | whitelist, mods, broadcaster | cut the current sound |
@@ -137,6 +138,25 @@ Lower the cooldown or raise the queue in the URL if a long chain keeps getting d
 
 Anything after the link that isn't a time is ignored, so `!sfx <link> loud one` still plays from the
 start. A start past the end of the file says so instead of playing silence.
+
+### Louder or quieter, just this once
+
+Some clips are mastered much quieter or louder than the rest. Rather than moving `!sfx vol` for
+everyone, put a gain in decibels after the link:
+
+```
+!sfx <link> +6db
+!sfx <link> -10dB
+!sfx <link> 1:05 +3db
+```
+
+Case doesn't matter (`db`, `dB`, `DB`), `+6 db` with a space works too, and it can go before or
+after a start time. It's applied on top of the current volume and only to that one sound: +6dB is
+about twice as loud, -6dB about half. The range is -40dB to +20dB; anything outside is clamped.
+
+Turning a sound down always works. Turning it up past 100% of what the file holds needs the browser
+to read the file cross-origin, which some hosts refuse — then the overlay says it can't boost that
+one and plays it at 100% instead. With `vol` at 50, up to +6dB never needs that.
 
 ## Finding sounds
 

@@ -108,10 +108,30 @@ function drawStatus() {
 const queue = [];
 let playing = null;
 
+// per-sound gain from "+6db" / "-10db" on the command, on top of the global volume.
+// Cutting is just a lower element volume; boosting past 100% needs a Web Audio gain
+// node, since HTMLMediaElement.volume stops at 1.
+const DB_MIN = -40, DB_MAX = 20;
+const dbToGain = db => Math.pow(10, db / 20);
+let actx = null;
+function audioCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!actx) actx = new AC();
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  return actx;
+}
+
+function applyVolume(me) {
+  const want = volume / 100 * me.gain;
+  if (me.node) me.node.gain.value = want;
+  else me.audio.volume = Math.min(1, want);
+}
+
 function setVolume(v, announce) {
   volume = clamp(v, 0, 100);
   try { localStorage.setItem(VOL_KEY, String(volume)); } catch (e) {}
-  if (playing) playing.audio.volume = volume / 100;
+  if (playing) applyVolume(playing);
   if (announce) toast('volume &rarr; <b>' + Math.round(volume) + '%</b>', 'ok');
   drawStatus();
 }
@@ -142,19 +162,31 @@ function playOne(item) {
   return new Promise(resolve => {
     const a = new Audio();
     const start = item.start > 0 ? item.start : 0;
-    a.volume = volume / 100;
+    const db = item.db || 0;
     a.preload = 'auto';
 
     // setMaxlen moves the cutoff of whatever is playing, so the timer lives on this
     // record rather than in a local only playOne can see -- otherwise a replaced timer
     // outlives the sound it belonged to
-    const me = { audio: a, timer: null, startedAt: 0, cut: null, done: null };
+    const me = { audio: a, gain: dbToGain(db), node: null, timer: null, startedAt: 0, cut: null, done: null };
+
+    // Web Audio only when the element alone can't get loud enough. It has to read the
+    // file cross-origin to do that, which the host may refuse -- the error handler then
+    // plays it again the plain way, capped at 100%.
+    const ctx = !item.plain && volume / 100 * me.gain > 1 ? audioCtx() : null;
+    if (ctx) {
+      a.crossOrigin = 'anonymous';
+      me.node = ctx.createGain();
+      ctx.createMediaElementSource(a).connect(me.node).connect(ctx.destination);
+    }
+    applyVolume(me);
 
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(me.timer);
+      if (me.node) me.node.disconnect();
       if (playing === me) playing = null;
       drawStatus();
       resolve();
@@ -176,6 +208,19 @@ function playOne(item) {
     });
     a.addEventListener('error', () => {
       if (settled) return;                       // stopped on purpose, not a failure
+      if (me.node) {
+        // most likely the host won't allow the cross-origin read the boost needs
+        toast('can\'t boost <b>' + esc(item.label) + '</b> from that host, playing it at 100%', 'err');
+        lastEvent = 'boost refused: ' + item.label;
+        a.removeAttribute('src');
+        const wasPlaying = playing === me;
+        settled = true;
+        clearTimeout(me.timer);
+        me.node.disconnect();
+        if (wasPlaying) playing = null;
+        playOne(Object.assign({}, item, { plain: true })).then(resolve);
+        return;
+      }
       toast('could not load <b>' + esc(item.label) + '</b>', 'err');
       lastEvent = 'load failed: ' + item.label;
       finish();
@@ -195,10 +240,11 @@ function playOne(item) {
     // loadedmetadata seeks as well for anything that ignores the fragment
     a.src = start ? item.url.replace(/#.*$/, '') + '#t=' + start : item.url;
 
-    const at = start ? ' &nbsp;<b>@ ' + fmtTime(start) + '</b>' : '';
+    const at = (start ? ' &nbsp;<b>@ ' + fmtTime(start) + '</b>' : '')
+             + (db ? ' &nbsp;<b>' + fmtDb(db) + '</b>' : '');
     a.play().then(() => {
       toast('<span class="who">' + esc(item.who) + '</span> &nbsp;' + esc(item.label) + at);
-      lastEvent = item.who + ' -> ' + item.label + (start ? ' @ ' + fmtTime(start) : '');
+      lastEvent = item.who + ' -> ' + item.label + (start ? ' @ ' + fmtTime(start) : '') + (db ? ' ' + fmtDb(db) : '');
       drawStatus();
     }).catch(err => {
       if (settled) return;                       // pause() during load rejects with AbortError
@@ -234,6 +280,7 @@ function enqueue(item) {
 $arm.addEventListener('click', () => {
   $arm.classList.remove('on');
   new Audio().play().catch(() => {});
+  if (actx) actx.resume().catch(() => {});
   toast('audio enabled', 'ok');
 });
 
@@ -252,6 +299,18 @@ function parseTime(s) {
   const sec = parseFloat(m[2]);
   if (m[1] && sec >= 60) return null;
   return (m[1] ? parseInt(m[1], 10) * 60 : 0) + sec;
+}
+
+// a per-sound gain: "+6db", "-10dB", "+2.5DB". The sign is what tells it apart from a
+// start time, so a bare "6db" counts as a boost too. Clamped so a typo like "+600db"
+// can't blow the stream out.
+function parseDb(s) {
+  const m = /^([+-]?\d{1,3}(?:\.\d+)?)db$/i.exec(s);
+  return m ? clamp(parseFloat(m[1]), DB_MIN, DB_MAX) : null;
+}
+
+function fmtDb(db) {
+  return (db > 0 ? '+' : '') + Math.round(db * 10) / 10 + 'dB';
 }
 
 function fmtTime(t) {
@@ -389,8 +448,18 @@ async function handle(user, tags, msg) {
 
   const hit = firstUrl(rest);
   if (!hit) return;
-  // anything else after the link is a comment, not a bad time -- stay quiet about it
-  const start = hit.tail ? parseTime(hit.tail.split(/\s+/)[0]) : null;
+  // a start time and a "+6db" gain may follow the link, in either order ("6 db" with a
+  // space counts too). Anything else after the link is a comment, not a bad time --
+  // stay quiet about it.
+  let start = null, db = null;
+  const words = hit.tail.replace(/(^|\s)([+-]?\d+(?:\.\d+)?)\s+db\b/ig, '$1$2db').split(/\s+/).filter(Boolean);
+  for (const w of words) {
+    const d = db === null ? parseDb(w) : null;
+    if (d !== null) { db = d; continue; }
+    const t = start === null ? parseTime(w) : null;
+    if (t !== null) { start = t; continue; }
+    break;
+  }
   lastUse.set(user, now);
 
   const res = await resolve(hit.url);
@@ -400,7 +469,7 @@ async function handle(user, tags, msg) {
     drawStatus();
     return;
   }
-  enqueue({ url: res.url, label: res.label, who: user, start: start || 0 });
+  enqueue({ url: res.url, label: res.label, who: user, start: start || 0, db: db || 0 });
 }
 
 /* ---------------- twitch irc (anonymous, read only) ---------------- */
